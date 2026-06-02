@@ -6,11 +6,28 @@ use crate::SessionTokenStore;
 pub async fn test_stt_connection(
     api_key: String,
     provider: String,
+    base_url: Option<String>,
     token_store: tauri::State<'_, SessionTokenStore>,
     client: tauri::State<'_, reqwest::Client>,
 ) -> Result<bool, String> {
     if provider.is_empty() {
         return Ok(false);
+    }
+
+    // Whisper.cpp: health-check GET on root of base URL
+    if provider == "whisper-cpp" {
+        let configured = base_url.unwrap_or_else(|| "http://127.0.0.1:9999".to_string());
+        // Strip path to hit the server root for health check
+        let origin = url::Url::parse(&configured)
+            .map(|u| format!("{}://{}", u.scheme(), u.authority()))
+            .unwrap_or(configured);
+        let resp = client
+            .get(&origin)
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(resp.status().is_success());
     }
 
     // Cloud provider: verify session token + Pro status via API
@@ -98,11 +115,33 @@ pub async fn test_stt_connection(
 pub async fn bench_stt_connection(
     api_key: String,
     provider: String,
+    base_url: Option<String>,
     token_store: tauri::State<'_, SessionTokenStore>,
     client: tauri::State<'_, reqwest::Client>,
 ) -> Result<u32, String> {
     if provider.is_empty() {
         return Err("No provider specified".to_string());
+    }
+
+    // Whisper.cpp: latency test with GET request to root of base URL
+    if provider == "whisper-cpp" {
+        let configured =
+            base_url.unwrap_or_else(|| "http://127.0.0.1:9999".to_string());
+        let origin = url::Url::parse(&configured)
+            .map(|u| format!("{}://{}", u.scheme(), u.authority()))
+            .unwrap_or(configured);
+        let t0 = std::time::Instant::now();
+        let resp = client
+            .get(&origin)
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let elapsed = t0.elapsed().as_millis() as u32;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status()));
+        }
+        return Ok(elapsed);
     }
 
     if provider == "cloud" {

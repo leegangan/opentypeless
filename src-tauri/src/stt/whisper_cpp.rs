@@ -1,0 +1,155 @@
+use async_trait::async_trait;
+
+use crate::error::AppError;
+
+use super::{SttConfig, SttProvider, TranscriptEvent};
+
+/// Max audio buffer: ~24 MB PCM ≈ 12.5 min at 16kHz 16-bit mono.
+const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
+
+/// Provider for a local whisper.cpp HTTP server.
+/// Connects to `{base_url}/v1/audio/transcriptions` (OpenAI-compatible API).
+/// No API key required — auth handled by running on localhost.
+pub struct WhisperCppProvider {
+    stt_config: Option<SttConfig>,
+    audio_buffer: Vec<u8>,
+    client: reqwest::Client,
+}
+
+impl WhisperCppProvider {
+    pub fn new() -> Self {
+        Self {
+            stt_config: None,
+            audio_buffer: Vec::new(),
+            client: reqwest::Client::new(),
+        }
+    }
+
+    pub fn with_client(client: reqwest::Client) -> Self {
+        Self {
+            stt_config: None,
+            audio_buffer: Vec::new(),
+            client,
+        }
+    }
+
+    fn build_wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
+        let data_len = pcm.len() as u32;
+        let channels: u16 = 1;
+        let bits_per_sample: u16 = 16;
+        let byte_rate = sample_rate * (channels as u32) * (bits_per_sample as u32) / 8;
+        let block_align = channels * bits_per_sample / 8;
+        let file_size = 36 + data_len;
+
+        let mut wav = Vec::with_capacity(44 + pcm.len());
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&file_size.to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&channels.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&byte_rate.to_le_bytes());
+        wav.extend_from_slice(&block_align.to_le_bytes());
+        wav.extend_from_slice(&bits_per_sample.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        wav.extend_from_slice(pcm);
+        wav
+    }
+}
+
+#[async_trait]
+impl SttProvider for WhisperCppProvider {
+    async fn connect(&mut self, config: &SttConfig) -> Result<(), AppError> {
+        self.stt_config = Some(config.clone());
+        self.audio_buffer.clear();
+        tracing::info!(
+            "WhisperCpp provider ready, base_url={}, model={}",
+            config.base_url,
+            config.model
+        );
+        Ok(())
+    }
+
+    async fn send_audio(&mut self, chunk: &[u8]) -> Result<(), AppError> {
+        if self.audio_buffer.len() + chunk.len() > MAX_AUDIO_BYTES {
+            return Err(AppError::Config(
+                "Whisper.cpp: audio exceeds maximum length (~12 min)".to_string(),
+            ));
+        }
+        self.audio_buffer.extend_from_slice(chunk);
+        Ok(())
+    }
+
+    async fn recv_transcript(&mut self) -> Result<Option<TranscriptEvent>, AppError> {
+        Ok(None)
+    }
+
+    async fn disconnect(&mut self) -> Result<Option<String>, AppError> {
+        let config = match &self.stt_config {
+            Some(c) => c.clone(),
+            None => return Ok(None),
+        };
+
+        if self.audio_buffer.is_empty() {
+            tracing::info!("WhisperCpp: no audio buffered, skipping");
+            return Ok(None);
+        }
+
+        let audio_len_secs = self.audio_buffer.len() as f64 / (config.sample_rate as f64 * 2.0);
+        let endpoint = format!("{}/v1/audio/transcriptions", config.base_url.trim_end_matches('/'));
+        tracing::info!(
+            "WhisperCpp: sending {:.1}s of audio to {}",
+            audio_len_secs,
+            endpoint
+        );
+
+        let wav_data = Self::build_wav(&self.audio_buffer, config.sample_rate);
+        self.audio_buffer.clear();
+
+        let file_part = reqwest::multipart::Part::bytes(wav_data)
+            .file_name("audio.wav")
+            .mime_str("audio/wav")
+            .map_err(|e| AppError::Config(e.to_string()))?;
+
+        let form = reqwest::multipart::Form::new().part("file", file_part);
+
+        let resp = self
+            .client
+            .post(&endpoint)
+            .multipart(form)
+            .timeout(std::time::Duration::from_secs(120))
+            .send()
+            .await?;
+
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+
+        if !status.is_success() {
+            let truncate_at = body
+                .char_indices()
+                .take_while(|&(i, _)| i < 200)
+                .last()
+                .map(|(i, c)| i + c.len_utf8())
+                .unwrap_or(body.len());
+            tracing::error!("WhisperCpp HTTP {}: {}", status, &body[..truncate_at]);
+            return Err(AppError::Api {
+                status: status.as_u16(),
+                body: body[..truncate_at].to_string(),
+            });
+        }
+
+        let v: serde_json::Value =
+            serde_json::from_str(&body).map_err(|e| AppError::Config(e.to_string()))?;
+        let text = v["text"].as_str().unwrap_or("").trim().to_string();
+
+        tracing::info!("WhisperCpp transcription: {} chars", text.len());
+        Ok(if text.is_empty() { None } else { Some(text) })
+    }
+
+    fn name(&self) -> &str {
+        "whisper-cpp"
+    }
+}

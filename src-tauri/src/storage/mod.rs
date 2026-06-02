@@ -10,6 +10,8 @@ use tauri_plugin_store::StoreExt;
 pub struct AppConfig {
     pub stt_provider: String,
     pub stt_api_key: String,
+    pub stt_base_url: String,
+    pub stt_model: String,
     pub stt_language: String,
     pub llm_provider: String,
     pub llm_api_key: String,
@@ -36,6 +38,8 @@ impl Default for AppConfig {
         Self {
             stt_provider: "glm-asr".to_string(),
             stt_api_key: String::new(),
+            stt_base_url: "http://127.0.0.1:9999".to_string(),
+            stt_model: "whisper-small".to_string(),
             stt_language: "multi".to_string(),
             llm_provider: "openrouter".to_string(),
             llm_api_key: String::new(),

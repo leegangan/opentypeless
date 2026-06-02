@@ -3,6 +3,7 @@ pub mod cloud;
 pub mod config;
 pub mod deepgram;
 pub mod whisper_compat;
+pub mod whisper_cpp;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::AppError;
 
 use whisper_compat::{WhisperCompatConfig, WhisperCompatProvider};
+use whisper_cpp::WhisperCppProvider;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SttConfig {
@@ -17,6 +19,8 @@ pub struct SttConfig {
     pub language: Option<String>,
     pub smart_format: bool,
     pub sample_rate: u32,
+    pub base_url: String,
+    pub model: String,
 }
 
 impl Default for SttConfig {
@@ -26,6 +30,8 @@ impl Default for SttConfig {
             language: None,
             smart_format: true,
             sample_rate: 16000,
+            base_url: String::new(),
+            model: String::new(),
         }
     }
 }
@@ -66,6 +72,10 @@ pub fn create_provider(
         }
         "assemblyai" => Box::new(assemblyai::AssemblyAiProvider::new()),
         "deepgram" => Box::new(deepgram::DeepgramProvider::new()),
+        "whisper-cpp" => match client {
+            Some(ref c) => Box::new(WhisperCppProvider::with_client(c.clone())),
+            None => Box::new(WhisperCppProvider::new()),
+        },
         name => {
             // All Whisper-compatible providers share the same HTTP upload logic.
             // Config is centralised in config::get_whisper_config.

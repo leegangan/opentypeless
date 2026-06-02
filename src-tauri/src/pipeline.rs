@@ -366,8 +366,11 @@ impl PipelineHandle {
             config_data.stt_language
         );
 
-        // Guard: empty API key — bail before starting audio (skip for cloud provider)
-        if config_data.stt_api_key.is_empty() && config_data.stt_provider != "cloud" {
+        // Guard: empty API key — bail before starting audio (skip for cloud and whisper-cpp)
+        if config_data.stt_api_key.is_empty()
+            && config_data.stt_provider != "cloud"
+            && config_data.stt_provider != "whisper-cpp"
+        {
             let _ = self.app_handle.emit(
                 "pipeline:error",
                 "STT API key is not configured. Please set it in Settings → Speech Recognition.",
@@ -409,6 +412,8 @@ impl PipelineHandle {
             },
             smart_format: true,
             sample_rate: 16000,
+            base_url: config_data.stt_base_url.clone(),
+            model: config_data.stt_model.clone(),
         };
 
         let mut provider =
@@ -997,6 +1002,10 @@ impl PipelineHandle {
             "cloud" => {
                 let base = crate::api_base_url();
                 format!("{}/api/proxy/stt", base)
+            }
+            "whisper-cpp" => {
+                let base = config.stt_base_url.trim_end_matches('/');
+                format!("{}/v1/audio/transcriptions", base)
             }
             "glm-asr" => "https://open.bigmodel.cn/api/paas/v4/audio/transcriptions".to_string(),
             "openai-whisper" => "https://api.openai.com/v1/audio/transcriptions".to_string(),

@@ -31,6 +31,7 @@ export const STT_PROVIDERS = [
   { value: 'openai-whisper', label: 'OpenAI Whisper' },
   { value: 'groq-whisper', label: 'Groq Whisper' },
   { value: 'siliconflow', label: 'SiliconFlow (硅基流动)' },
+  { value: 'whisper-cpp', label: 'Local Whisper.cpp' },
   { value: 'cloud', label: 'OpenTypeless Cloud' },
 ] as const
 

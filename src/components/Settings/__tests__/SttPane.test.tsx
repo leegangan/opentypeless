@@ -210,7 +210,7 @@ describe('SttPane', () => {
       })
 
       await waitFor(() => {
-        expect(mockBenchStt).toHaveBeenCalledWith('sk-test123', 'deepgram')
+        expect(mockBenchStt).toHaveBeenCalledWith('sk-test123', 'deepgram', undefined)
       })
     })
 

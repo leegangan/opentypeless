@@ -9,6 +9,7 @@ export type SttProvider =
   | 'openai-whisper'
   | 'groq-whisper'
   | 'siliconflow'
+  | 'whisper-cpp'
   | 'cloud'
 export type LlmProvider =
   | 'zhipu'
@@ -47,6 +48,8 @@ export interface DictionaryEntry {
 export interface AppConfig {
   stt_provider: SttProvider
   stt_api_key: string
+  stt_base_url: string
+  stt_model: string
   stt_language: string
   llm_provider: LlmProvider
   llm_api_key: string
@@ -160,6 +163,8 @@ const isMac =
 const defaultConfig: AppConfig = {
   stt_provider: 'glm-asr',
   stt_api_key: '',
+  stt_base_url: 'http://127.0.0.1:9999',
+  stt_model: 'whisper-small',
   stt_language: 'multi',
   llm_provider: 'openrouter',
   llm_api_key: '',
